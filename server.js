@@ -1,112 +1,58 @@
-// --- IMPORTACIONES ---
-const webpush = require('web-push');
-const express = require('express');
-const cors = require('cors');
+// api/subscribe.js
+
 const admin = require('firebase-admin');
 
 // --- CARGA SEGURA DE VARIABLES DE ENTORNO ---
-// 1. Clave de Servicio de Firebase (JSON)
 if (!process.env.FIREBASE_SERVICE_ACCOUNT) {
-    throw new Error('La variable de entorno FIREBASE_SERVICE_ACCOUNT no está definida en Vercel.');
+    throw new Error('La variable FIREBASE_SERVICE_ACCOUNT no está definida.');
 }
 const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
 
-// 2. VAPID Keys
-const vapikeys = {
-    "publicKey": process.env.VAPID_PUBLIC_KEY,
-    "privateKey": process.env.VAPID_PRIVATE_KEY
+// --- INICIALIZACIÓN DE FIREBASE ADMIN (solo si no está ya inicializada) ---
+if (!admin.apps.length) {
+    admin.initializeApp({
+        credential: admin.credential.cert(serviceAccount)
+    });
 }
-
-// Verifica que las claves VAPID estén cargadas (para evitar fallos si faltan)
-if (!vapikeys.publicKey || !vapikeys.privateKey) {
-    console.error("ADVERTENCIA: Las claves VAPID (VAPID_PUBLIC_KEY/PRIVATE_KEY) no están configuradas.");
-}
-
-// --- CONFIGURACIÓN DE FIREBASE ADMIN ---
-admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount)
-});
 
 const db = admin.firestore();
 const SUBSCRIPTION_COLLECTION = 'pushSubscriptions';
 
-// --- CONFIGURACIÓN DE WEB-PUSH ---
-webpush.setVapidDetails(
-    "mailto:abel:example@yourdomain.org", // Mantén el mismo email o usa una variable de entorno
-    vapikeys.publicKey,
-    vapikeys.privateKey
-);
+/**
+ * Serverless Function para guardar una nueva suscripción de Web Push.
+ * @param {object} req - Objeto de solicitud de Vercel (contiene el body JSON).
+ * @param {object} res - Objeto de respuesta de Vercel.
+ */
+module.exports = async (req, res) => {
+    // 1. Solo aceptar peticiones POST
+    if (req.method !== 'POST') {
+        return res.status(405).json({ error: "Método no permitido. Use POST." });
+    }
 
-// --- CONFIGURACIÓN DE EXPRESS ---
-const app = express();
-
-// Middleware
-app.use(express.json()); 
-app.use(express.urlencoded({ extended: false }));
-app.use(cors());
-
-// --- LÓGICA DE NOTIFICACIONES (MISMAS FUNCIONES) ---
-
-const guardarSuscripcion = async (req, res) => {
-    // ... Tu función original aquí ...
     const subscription = req.body;
+
+    // 2. Validación de datos
     if (!subscription || !subscription.endpoint) {
-        return res.status(400).send({ error: "Falta la suscripción." });
+        // Mejorar la respuesta de error para el cliente
+        return res.status(400).json({ error: "Falta el objeto de suscripción o el endpoint." });
     }
 
     try {
+        // 3. Guardar en Firestore usando el endpoint como ID
         await db.collection(SUBSCRIPTION_COLLECTION).doc(subscription.endpoint).set({
             subscription: subscription,
             timestamp: admin.firestore.FieldValue.serverTimestamp()
         });
 
         console.log('Suscripción guardada en Firestore:', subscription.endpoint.substring(0, 50));
-        res.status(201).send({ message: "Suscripción registrada en Firebase." });
+        res.status(201).json({ message: "Suscripción registrada con éxito." });
 
     } catch (error) {
         console.error('Error al guardar en Firestore:', error);
-        res.status(500).send({ error: "Fallo al guardar la suscripción." });
+        // Responder con un 500 para indicar un fallo en el servidor
+        res.status(500).json({ 
+            error: "Fallo interno al guardar la suscripción.",
+            details: error.message 
+        });
     }
-}
-
-const enviarNotificacion = async (req, res) => {
-    // ... Tu función original aquí ...
-    console.log('Iniciando envío de notificaciones...');
-    
-    const snapshot = await db.collection(SUBSCRIPTION_COLLECTION).get();
-    const subscriptions = snapshot.docs.map(doc => doc.data().subscription);
-
-    if (subscriptions.length === 0) {
-        return res.status(200).send({ message: "No hay suscriptores registrados." });
-    }
-
-    const payload = JSON.stringify({
-        "notification": {
-            "title": "Notificación noxcore_proyect",
-            "body": `Mensaje enviado a ${subscriptions.length} usuarios.`,
-            "vibrate": [100, 50, 100],
-            "actions": [{ "action": "explore", "title": "Ir al sitio" }]
-        }
-    });
-
-    const sendPromises = subscriptions.map(sub => 
-        webpush.sendNotification(sub, payload)
-            .catch(error => {
-                console.error(`Fallo al enviar a una suscripción (Status ${error.statusCode}):`, sub.endpoint.substring(0, 50));
-            })
-    );
-
-    await Promise.allSettled(sendPromises);
-
-    res.status(200).send({
-        data: `Notificación enviada (o intentada) a ${subscriptions.length} suscriptores.`
-    });
-}
-
-// --- RUTAS ---
-app.route('/api/enviar').post(enviarNotificacion);
-app.route('/api/subscribe').post(guardarSuscripcion); 
-
-// --- EXPORTAR LA APP PARA VERCEL ---
-// ESTO REEMPLAZA A app.listen()
-module.exports = app;
+};
