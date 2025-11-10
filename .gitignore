@@ -1,0 +1,20 @@
+# Dependencias de Node.js
+/node_modules
+
+# Archivos de logging y temporales
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.env
+.DS_Store
+
+# Vercel Cache (aunque Vercel lo maneja, es buena práctica)
+.vercel
+
+# Archivos de configuración de IDEs comunes
+.idea/
+.vscode/
+
+# Archivos de configuración de Firebase/Google que NO deben subirse
+# ¡CRUCIAL! Esto previene que subas tu serviceAccountKey.json
+serviceAccountKey.json
